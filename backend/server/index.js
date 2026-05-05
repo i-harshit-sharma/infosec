@@ -15,7 +15,7 @@ let serverOnline = true;
 let healthStatus = 'Operational'; // 'Operational', 'DDoS', 'Slow Mode', 'Failover'
 let rateLimitEnabled = false;
 let requestLog = new Map(); // IP -> { count, startTime }
-let storedIntegrityRecord = null; // { from, to, amount, memo, hash }
+let integrityLedger = []; // Array of { id, from, to, amount, memo, hash }
 let auditLogs = [
     { timestamp: new Date().toLocaleTimeString(), role: "system", resource: "KERNEL", outcome: "ALLOWED", status: "200" }
 ];
@@ -155,7 +155,7 @@ app.get('/api/notes', verifyToken, (req, res) => {
     res.json(decryptedNotes);
 });
 
-// [SIMULATOR] Confidential Data
+// [SIMULATOR] Confidential Data Endpoint
 app.get('/api/simulator/confidential', (req, res) => {
     const role = req.headers['x-role'] || 'Guest';
     
@@ -163,12 +163,14 @@ app.get('/api/simulator/confidential', (req, res) => {
         addLog('guest', '/api/simulator/confidential', 'DENIED', '403');
         return res.status(403).json({ error: 'Access Denied' });
     }
-    
-    const data = {
-        codes: "8821-XJ9-ALPHA",
-        coords: "38.8977° N, 77.0365° W",
-        status: "ACTIVE"
-    };
+
+    const data = [
+        { id: "EMP-942", resource: "Q4 Payroll Ledger", value: "$452,000.00", owner: "HR_DEPT", status: "RESTRICTED" },
+        { id: "PRJ-102", resource: "Project Blue-Sky Budget", value: "$1,250,000.00", owner: "EXEC_OFFICE", status: "INTERNAL" },
+        { id: "MSR-441", resource: "Merger Analysis (Draft)", value: "CONFIDENTIAL_DOC", owner: "LEGAL", status: "SENSITIVE" },
+        { id: "ACC-552", resource: "Client Portfolio: Acme Corp", value: "$12,400,000.00", owner: "SALES", status: "RESTRICTED" },
+        { id: "SYS-001", resource: "Admin Root Credentials", value: "ADMIN_ENC_KEY", owner: "IT_SEC", status: "TOP_SECRET" }
+    ];
 
     addLog(role, '/api/simulator/confidential', 'ALLOWED', '200');
     res.json(data);
@@ -180,18 +182,47 @@ app.post('/api/simulator/integrity/store', (req, res) => {
     const content = `${from}${to}${amount}${memo}`;
     const hash = generateHash(content);
     
-    storedIntegrityRecord = { from, to, amount, memo, hash };
+    const record = { 
+        id: Math.random().toString(36).substring(7).toUpperCase(),
+        from, to, amount, memo, hash 
+    };
+    integrityLedger = [record, ...integrityLedger].slice(0, 10);
     
     addLog('system', '/api/simulator/integrity/store', 'ALLOWED', '201');
-    res.status(201).json({ message: 'Record stored on ledger', hash });
+    res.status(201).json({ message: 'Record stored on ledger', record, ledger: integrityLedger });
 });
 
-// [SIMULATOR] Integrity Verification
-app.post('/api/simulator/verify-integrity', (req, res) => {
-    const { from, to, amount, memo, originalHash } = req.body;
+// [SIMULATOR] Tamper with a specific Ledger Record
+app.post('/api/simulator/integrity/tamper/:id', (req, res) => {
+    const { id } = req.params;
+    const record = integrityLedger.find(r => r.id === id);
+    if (!record) return res.status(404).json({ error: 'Record not found' });
     
-    // Use passed data OR stored data
-    const dataToVerify = from ? { from, to, amount, memo, hash: originalHash } : storedIntegrityRecord;
+    record.amount = (parseFloat(record.amount || "0") * 1000).toString(); // Maliciously inflate
+    record.memo = "HACKED_" + record.memo;
+    
+    addLog('attacker', `/api/simulator/integrity/tamper/${id}`, 'DENIED', '500');
+    res.json({ message: 'Record corrupted', ledger: integrityLedger });
+});
+
+// [SIMULATOR] Delete a specific Ledger Record
+app.delete('/api/simulator/integrity/:id', (req, res) => {
+    const { id } = req.params;
+    integrityLedger = integrityLedger.filter(r => r.id !== id);
+    addLog('system', `/api/simulator/integrity/${id}`, 'ALLOWED', '200');
+    res.json({ message: 'Record deleted', ledger: integrityLedger });
+});
+
+// [SIMULATOR] Integrity Verification (Specific or General)
+app.post('/api/simulator/verify-integrity', (req, res) => {
+    const { id, from, to, amount, memo, originalHash } = req.body;
+    
+    let dataToVerify;
+    if (id) {
+        dataToVerify = integrityLedger.find(r => r.id === id);
+    } else {
+        dataToVerify = { from, to, amount, memo, hash: originalHash };
+    }
 
     if (!dataToVerify) {
         return res.status(404).json({ error: 'No record found to verify' });
@@ -202,7 +233,7 @@ app.post('/api/simulator/verify-integrity', (req, res) => {
     const isValid = currentHash === dataToVerify.hash;
     
     addLog('system', '/api/simulator/verify-integrity', isValid ? 'ALLOWED' : 'DENIED', '200');
-    res.json({ isValid, currentHash, storedHash: dataToVerify.hash });
+    res.json({ isValid, currentHash, storedHash: dataToVerify.hash, id: dataToVerify.id });
 });
 
 // [AVAILABILITY] Toggle Server Status

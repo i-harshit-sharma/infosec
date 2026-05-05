@@ -91,13 +91,13 @@ const Layout = () => {
             </section>
 
             {/* Footer */}
-            <footer className="border-t border-border py-6 bg-card/30">
+            {/* <footer className="border-t border-border py-6 bg-card/30">
                 <div className="container mx-auto px-6 text-center">
                     <p className="font-mono text-[10px] text-muted-foreground tracking-widest uppercase">
                         LAB_ENV_ACTIVE // ALL_SYSTEMS_MONITORED // SECURITY_LEVEL_4
                     </p>
                 </div>
-            </footer>
+            </footer> */}
         </div>
     );
 };

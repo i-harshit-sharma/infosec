@@ -3,7 +3,7 @@ import {
     Lock, Fingerprint, Activity, ShieldAlert, Zap, 
     RefreshCw, Server, SquareActivity, Timer, Route, 
     Shield, Wifi, AlertTriangle, Activity as ActivityIcon,
-    CheckCircle2
+    CheckCircle2, Database, Trash2, ShieldX
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { 
@@ -26,6 +26,7 @@ export default function Dashboard() {
     const [hash, setHash] = React.useState("fff3908bfc1b6cd0e59bd78fa609aa9816f47b4c2a657105fd3b6d3525d36bed");
     const [isTampered, setIsTampered] = React.useState(false);
     const [isOnLedger, setIsOnLedger] = React.useState(false);
+    const [ledger, setLedger] = React.useState<any[]>([]);
 
     // --- Availability State ---
     const [serverStatus, setServerStatus] = React.useState<'Operational' | 'DDoS' | 'Slow Mode' | 'Failover'>('Operational');
@@ -146,8 +147,9 @@ export default function Dashboard() {
             });
             const data = await res.json();
             if (res.ok) {
-                setHash(data.hash);
+                setHash(data.record.hash);
                 setIsOnLedger(true);
+                setLedger(data.ledger);
                 toast.success("Transaction Securely Stored on Ledger!", { id: toastId });
             } else {
                 throw new Error(data.error);
@@ -157,12 +159,35 @@ export default function Dashboard() {
         }
     };
 
-    const handleVerifyIntegrity = async () => {
+    const handleTamperLedger = async (id: string) => {
+        const toastId = toast.loading("Executing MITM Attack on record...");
+        try {
+            const res = await fetch(`http://localhost:5000/api/simulator/integrity/tamper/${id}`, { method: 'POST' });
+            const data = await res.json();
+            if (res.ok) {
+                setLedger(data.ledger);
+                toast.warning("BREACH SUCCESS: Data corrupted on ledger!", { id: toastId });
+            }
+        } catch (err) {
+            toast.error("Tamper simulation failed");
+        }
+    };
+
+    const handleDeleteLedger = async (id: string) => {
+        try {
+            const res = await fetch(`http://localhost:5000/api/simulator/integrity/${id}`, { method: 'DELETE' });
+            const data = await res.json();
+            setLedger(data.ledger);
+            toast.info("Record purged from ledger.");
+        } catch (err) {
+            toast.error("Failed to delete record");
+        }
+    };
+
+    const handleVerifyIntegrity = async (id?: string) => {
         const toastId = toast.loading("Verifying ledger integrity...");
         try {
-            // If tampered locally, we send the tampered data to check if backend catches it
-            // If not tampered, we ask backend to verify its own stored record
-            const payload = isTampered ? { ...integrityFields, originalHash: hash } : {};
+            const payload = id ? { id } : (isTampered ? { ...integrityFields, originalHash: hash } : {});
             
             const res = await fetch('http://localhost:5000/api/simulator/verify-integrity', {
                 method: 'POST',
@@ -178,11 +203,11 @@ export default function Dashboard() {
             const data = await res.json();
             
             if (data.isValid) {
-                toast.success("Integrity Verified: Ledger data is pristine.", { id: toastId });
+                toast.success("Integrity Verified: Record is pristine.", { id: toastId });
             } else {
                 toast.error("INTEGRITY BREACH DETECTED!", {
                     id: toastId,
-                    description: `Stored: ${data.storedHash.substring(0, 8)}... vs Calculated: ${data.currentHash.substring(0, 8)}...`,
+                    description: `Hash mismatch on record ${data.id?.substring(0, 4)}...`,
                     duration: 5000
                 });
             }
@@ -228,38 +253,58 @@ export default function Dashboard() {
                              "Top secret clearance — full access."}
                         </p>
 
-                        <div className="aspect-video bg-muted/50 rounded-2xl border border-border flex flex-col items-center justify-center p-6 text-center">
+                        <div className="aspect-video bg-muted/50 rounded-2xl border border-border flex flex-col items-center justify-center overflow-hidden relative">
                             {!confidentialData && role !== 'Guest' ? (
                                 <div className="animate-pulse flex flex-col items-center">
                                     <div className="h-8 w-32 bg-primary/10 rounded mb-2" />
                                     <div className="h-4 w-48 bg-muted rounded" />
                                 </div>
                             ) : role === 'Guest' ? (
-                                <>
-                                    <ShieldAlert className="w-12 h-12 text-destructive opacity-80 mb-3" />
+                                <div className="p-6 text-center">
+                                    <ShieldAlert className="w-12 h-12 text-destructive opacity-80 mb-3 mx-auto" />
                                     <h3 className="text-destructive font-bold">Access Denied</h3>
                                     <p className="text-[10px] text-muted-foreground font-mono mt-2">
-                                        HTTP 403 Forbidden: Access denied. This document is classified as TOP_SECRET.
+                                        HTTP 403 Forbidden: Missing Authorization Header
                                     </p>
-                                </>
+                                </div>
                             ) : (
-                                <div className="w-full text-left">
-                                    <div className="bg-destructive/10 p-4 rounded-xl border border-destructive/20 relative overflow-hidden">
-                                        <div className="flex justify-between items-center mb-2">
-                                            <span className="text-[10px] font-bold text-destructive uppercase tracking-tighter">Backend Data Preview</span>
-                                            <span className="text-[8px] font-mono text-destructive/60">SESSION_ID: {Math.random().toString(36).substring(7).toUpperCase()}</span>
-                                        </div>
-                                        <div className={`font-mono text-sm leading-relaxed break-all ${role === 'Analyst' ? 'redacted' : ''}`}>
-                                            {role === 'Analyst' ? (
-                                                "██████ █████ ███ ███████ ██████ █████ ███ ███████ ██████ █████ ███ ███████"
-                                            ) : (
-                                                <>
-                                                    The launch codes are <span className="bg-primary/20 px-1 rounded">{confidentialData?.codes}</span>. 
-                                                    Target coordinates: <span className="bg-primary/20 px-1 rounded">{confidentialData?.coords}</span>.
-                                                </>
-                                            )}
-                                        </div>
-                                    </div>
+                                <div className="w-full h-full overflow-auto custom-scrollbar">
+                                    <table className="w-full text-left text-[9px] font-mono border-separate border-spacing-0">
+                                        <thead className="sticky top-0 bg-muted/90 backdrop-blur-sm z-10">
+                                            <tr className="border-b border-border">
+                                                <th className="p-2 border-b border-border">ID</th>
+                                                <th className="p-2 border-b border-border">RESOURCE</th>
+                                                <th className="p-2 border-b border-border">VALUE</th>
+                                                <th className="p-2 border-b border-border">OWNER</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {(confidentialData as any[]).map((row) => (
+                                                <tr key={row.id} className="hover:bg-primary/5 transition-colors group">
+                                                    <td className="p-2 border-b border-border/50 font-bold text-primary">{row.id}</td>
+                                                    <td className="p-2 border-b border-border/50">{row.resource}</td>
+                                                    <td className="p-2 border-b border-border/50">
+                                                        {role === 'Analyst' ? (
+                                                            <span className="bg-destructive/10 text-destructive/60 px-1 rounded select-none">
+                                                                {row.value.substring(0, 3)}****
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-foreground">{row.value}</span>
+                                                        )}
+                                                    </td>
+                                                    <td className="p-2 border-b border-border/50">
+                                                        {role === 'Analyst' ? (
+                                                            <span className="bg-destructive/10 text-destructive/60 px-1 rounded select-none">
+                                                                {row.owner.substring(0, 2)}***
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-foreground">{row.owner}</span>
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
                                 </div>
                             )}
                         </div>
@@ -304,6 +349,39 @@ export default function Dashboard() {
                         </button>
                     </div>
 
+                    <div className="space-y-3 max-h-75 overflow-auto pr-2 custom-scrollbar">
+                        {ledger.map((record) => (
+                            <div key={record.id} className="bg-primary/5 border border-primary/20 rounded-2xl p-4 space-y-3 animate-in fade-in slide-in-from-bottom-2 duration-500">
+                                <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-2">
+                                        <Database className="w-3 h-3 text-primary" />
+                                        <span className="text-[9px] font-bold uppercase tracking-widest text-primary">BLOCK: {record.id}</span>
+                                    </div>
+                                    <div className="flex gap-1">
+                                        <button onClick={() => handleVerifyIntegrity(record.id)} title="Verify Block" className="p-1.5 hover:bg-green-500/10 text-green-600 rounded transition-colors">
+                                            <CheckCircle2 className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button onClick={() => handleTamperLedger(record.id)} title="MITM Attack" className="p-1.5 hover:bg-destructive/10 text-destructive rounded transition-colors">
+                                            <ShieldX className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button onClick={() => handleDeleteLedger(record.id)} title="Purge Record" className="p-1.5 hover:bg-destructive/10 text-destructive rounded transition-colors">
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                    </div>
+                                </div>
+                                <div className="grid grid-cols-2 gap-2 text-[10px] font-mono">
+                                    <div className="text-muted-foreground truncate">FROM: <span className="text-foreground">{record.from}</span></div>
+                                    <div className="text-muted-foreground truncate">TO: <span className="text-foreground">{record.to}</span></div>
+                                    <div className="text-muted-foreground">VAL: <span className="text-foreground font-bold">{record.amount}</span></div>
+                                    <div className="text-muted-foreground truncate">MEMO: <span className="text-foreground italic">{record.memo}</span></div>
+                                </div>
+                                <div className="text-[8px] font-mono text-muted-foreground/60 break-all border-t border-primary/10 pt-2">
+                                    SIG: {record.hash}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+
                     <div className="bg-muted/50 border border-border rounded-2xl p-4 space-y-2 relative">
                         <div className="flex justify-between items-center">
                             <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest block">SHA-256 Ledger Signature</span>
@@ -328,7 +406,7 @@ export default function Dashboard() {
                             </button>
                         ) : (
                             <button 
-                                onClick={handleVerifyIntegrity}
+                                onClick={() => handleVerifyIntegrity()}
                                 className="flex-1 bg-green-600 text-white py-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 hover:opacity-90 transition-all active:scale-95"
                             >
                                 <CheckCircle2 className="w-4 h-4" /> Verify Integrity
